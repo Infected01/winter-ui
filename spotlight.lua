@@ -1,7 +1,13 @@
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local RunService = game:GetService("RunService")
+local Players = game:GetService("Players")
 local CoreGui = game:GetService("CoreGui")
+local ContentProvider = game:GetService("ContentProvider")
+
+local LocalPlayer = Players.LocalPlayer
+local DEFAULT_MINIMIZE_URL = "https://raw.githubusercontent.com/NaturalX01/image/main/6862b101a5da07dc442561b5_947795648_PS51149-8.jpg"
+local FALLBACK_ASSET_ID = "rbxassetid://135013062326831"
 
 local ChristmasUI = {}
 ChristmasUI.__index = ChristmasUI
@@ -67,9 +73,57 @@ local function MakeDraggable(handle, frame)
 	UserInputService.InputChanged:Connect(function(i)
 		if i == dInput and drag then
 			local d = i.Position - dStart
-			TweenService:Create(frame, TweenInfo.new(0.07, Enum.EasingStyle.Sine), {
-				Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + d.X, sPos.Y.Scale, sPos.Y.Offset + d.Y)
-			}):Play()
+			frame.Position = UDim2.new(sPos.X.Scale, sPos.X.Offset + d.X, sPos.Y.Scale, sPos.Y.Offset + d.Y)
+		end
+	end)
+end
+
+local function ApplyRemoteImage(imgObj, url, fallbackId)
+	if not imgObj then
+		return
+	end
+	local safeFallback = fallbackId or FALLBACK_ASSET_ID
+	imgObj.Image = safeFallback
+
+	if not url or url == "" then
+		pcall(function()
+			ContentProvider:PreloadAsync({ imgObj })
+		end)
+		return
+	end
+
+	task.spawn(function()
+		local ext = url:match("%.([a-zA-Z0-9]+)[?#]?.*$") or "jpg"
+		local fileName = "ChristmasUI_Minimize_" .. tostring(math.abs(url:len() * 131 + #ext * 17)) .. "." .. string.lower(ext)
+
+		if writefile and getcustomasset then
+			local ok, rawBytes = pcall(function()
+				return game:HttpGet(url)
+			end)
+			if ok and rawBytes and #rawBytes > 128 and not rawBytes:find("404: Not Found") then
+				local saveOk = pcall(function()
+					writefile(fileName, rawBytes)
+				end)
+				if saveOk then
+					local assetOk, customAsset = pcall(function()
+						return getcustomasset(fileName)
+					end)
+					if assetOk and customAsset and customAsset ~= "" and imgObj and imgObj.Parent then
+						imgObj.Image = customAsset
+						pcall(function()
+							ContentProvider:PreloadAsync({ imgObj })
+						end)
+						return
+					end
+				end
+			end
+		end
+
+		if imgObj and imgObj.Parent then
+			imgObj.Image = safeFallback
+			pcall(function()
+				ContentProvider:PreloadAsync({ imgObj })
+			end)
 		end
 	end)
 end
@@ -115,7 +169,7 @@ local function SnowBlizzard(parent)
 		ZIndex = 2,
 	})
 	local flakes = {}
-	local syms = { "❄", "❄️", "❄️", "❄️", "❄️", "❄️" }
+	local syms = { "❄", "❅", "❄️", "❅", "❄️", "❅" }
 
 	for i = 1, 85 do
 		local isFar = (i % 3 == 0)
@@ -294,6 +348,14 @@ local function AnimatePageIn(page, dir)
 				end
 				d.Transparency = math.clamp(st + 0.3, 0, 1)
 				table.insert(targets, { kind = "stroke", obj = d, target = st })
+			elseif d:IsA("ImageLabel") then
+				local it = d:GetAttribute("BaseImgTransp")
+				if it == nil then
+					it = d.ImageTransparency
+					d:SetAttribute("BaseImgTransp", it)
+				end
+				d.ImageTransparency = math.clamp(it + 0.65, 0, 1)
+				table.insert(targets, { kind = "image", obj = d, target = it })
 			end
 		end
 
@@ -315,6 +377,10 @@ local function AnimatePageIn(page, dir)
 					elseif tg.kind == "stroke" then
 						TweenService:Create(tg.obj, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
 							Transparency = tg.target
+						}):Play()
+					elseif tg.kind == "image" then
+						TweenService:Create(tg.obj, TweenInfo.new(0.2, Enum.EasingStyle.Quart, Enum.EasingDirection.Out), {
+							ImageTransparency = tg.target
 						}):Play()
 					end
 				end
@@ -621,7 +687,10 @@ function ChristmasUI:CreateWindow(cfg)
 	local Title = cfg.Title or "Winter Hub"
 	local SubTitle = cfg.SubTitle or "Blizzard Edition"
 	local FooterText = cfg.Footer
-	local MinimizeIcon = cfg.Icon or "rbxassetid://135013062326831"
+	local MinimizeUrl = cfg.IconUrl or DEFAULT_MINIMIZE_URL
+	local FallbackIcon = cfg.Icon or FALLBACK_ASSET_ID
+	local IconSize = cfg.IconSize or UDim2.new(0, 48, 0, 48)
+	local IconScaleType = cfg.IconScaleType or Enum.ScaleType.Crop
 
 	local SG = Create("ScreenGui", {
 		Name = "WinterUI_" .. math.random(1000, 9999),
@@ -632,16 +701,18 @@ function ChristmasUI:CreateWindow(cfg)
 	})
 
 	local cam = workspace.CurrentCamera
-	local vp = cam and cam.ViewportSize or Vector2.new(460, 310)
-	local W = math.clamp(vp.X - 20, 300, 460)
-	local H = math.clamp(vp.Y * 0.48, 275, 325)
-	local MS = UDim2.new(0, W, 0, H)
+	local vp = cam and cam.ViewportSize or Vector2.new(800, 450)
+	local MIN_W, MIN_H = 300, 210
+	local MAX_W = math.max(MIN_W, vp.X - 24)
+	local MAX_H = math.max(MIN_H, vp.Y - 24)
+	local currentW = math.clamp(cfg.Width or math.min(vp.X - 20, 460), MIN_W, MAX_W)
+	local currentH = math.clamp(cfg.Height or math.clamp(vp.Y * 0.48, 275, 325), MIN_H, MAX_H)
 
 	local MF = Create("Frame", {
 		Parent = SG,
 		Name = "Main",
-		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.new(0.5, 0, 0.5, 0),
+		AnchorPoint = Vector2.new(0, 0),
+		Position = UDim2.new(0, math.floor((vp.X - currentW) * 0.5), 0, math.floor((vp.Y - currentH) * 0.5)),
 		Size = UDim2.new(0, 0, 0, 0),
 		BackgroundColor3 = T.BgDeep,
 		BackgroundTransparency = 0.08,
@@ -661,6 +732,121 @@ function ChristmasUI:CreateWindow(cfg)
 	RegisterFrostStroke(mainStroke, 1.6, 0.2)
 	SnowBlizzard(MF)
 	Footer(MF, FooterText)
+
+	local ResizeLayer = Create("Frame", {
+		Parent = MF,
+		Name = "ResizeLayer",
+		Size = UDim2.new(1, 0, 1, 0),
+		BackgroundTransparency = 1,
+		ZIndex = 12,
+	})
+
+	local EDGE_THICK = 10
+	local CORNER_SZ = 16
+
+	local function CreateResizeHandle(name, size, pos, anchor, dirX, dirY, isCorner)
+		local handle = Create("TextButton", {
+			Parent = ResizeLayer,
+			Name = name,
+			AnchorPoint = anchor,
+			Size = size,
+			Position = pos,
+			BackgroundColor3 = T.Accent,
+			BackgroundTransparency = 1,
+			BorderSizePixel = 0,
+			Text = "",
+			AutoButtonColor = false,
+			ZIndex = isCorner and 14 or 13,
+		})
+		if isCorner then
+			Create("UICorner", { CornerRadius = UDim.new(0, 4), Parent = handle })
+		end
+
+		local indicator = Create("Frame", {
+			Parent = handle,
+			AnchorPoint = Vector2.new(0.5, 0.5),
+			Size = isCorner and UDim2.new(0, 6, 0, 6) or (dirX ~= 0 and UDim2.new(0, 2, 0.45, 0) or UDim2.new(0.45, 0, 0, 2)),
+			Position = UDim2.new(0.5, 0, 0.5, 0),
+			BackgroundColor3 = T.Accent,
+			BackgroundTransparency = isCorner and 0.45 or 0.78,
+			BorderSizePixel = 0,
+			ZIndex = 15,
+		})
+		Create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = indicator })
+
+		local resizing = false
+		local activeInput = nil
+		local startMouse = nil
+		local startPos = nil
+		local startSize = nil
+
+		handle.InputBegan:Connect(function(input)
+			if not MF.Visible then
+				return
+			end
+			if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+				resizing = true
+				activeInput = input
+				startMouse = input.Position
+				startPos = Vector2.new(MF.Position.X.Offset, MF.Position.Y.Offset)
+				startSize = Vector2.new(MF.AbsoluteSize.X, MF.AbsoluteSize.Y)
+				TweenService:Create(indicator, TweenInfo.new(0.1), { BackgroundTransparency = 0.08 }):Play()
+			end
+		end)
+
+		UserInputService.InputChanged:Connect(function(input)
+			if resizing and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseMovement) then
+				local screen = workspace.CurrentCamera and workspace.CurrentCamera.ViewportSize or Vector2.new(800, 450)
+				local maxW = math.max(MIN_W, screen.X - 16)
+				local maxH = math.max(MIN_H, screen.Y - 16)
+				local delta = input.Position - startMouse
+				local newW = startSize.X
+				local newH = startSize.Y
+				local newX = startPos.X
+				local newY = startPos.Y
+
+				if dirX == 1 then
+					newW = math.clamp(startSize.X + delta.X, MIN_W, maxW)
+				elseif dirX == -1 then
+					local clampedW = math.clamp(startSize.X - delta.X, MIN_W, maxW)
+					newX = startPos.X + (startSize.X - clampedW)
+					newW = clampedW
+				end
+
+				if dirY == 1 then
+					newH = math.clamp(startSize.Y + delta.Y, MIN_H, maxH)
+				elseif dirY == -1 then
+					local clampedH = math.clamp(startSize.Y - delta.Y, MIN_H, maxH)
+					newY = startPos.Y + (startSize.Y - clampedH)
+					newH = clampedH
+				end
+
+				currentW = math.round(newW)
+				currentH = math.round(newH)
+				MF.Position = UDim2.new(0, math.round(newX), 0, math.round(newY))
+				MF.Size = UDim2.new(0, currentW, 0, currentH)
+			end
+		end)
+
+		UserInputService.InputEnded:Connect(function(input)
+			if resizing and (input == activeInput or input.UserInputType == Enum.UserInputType.MouseButton1) then
+				resizing = false
+				activeInput = nil
+				TweenService:Create(indicator, TweenInfo.new(0.15), {
+					BackgroundTransparency = isCorner and 0.45 or 0.78
+				}):Play()
+			end
+		end)
+	end
+
+	CreateResizeHandle("ResizeLeft", UDim2.new(0, EDGE_THICK, 1, -CORNER_SZ * 2), UDim2.new(0, 0, 0.5, 0), Vector2.new(0, 0.5), -1, 0, false)
+	CreateResizeHandle("ResizeRight", UDim2.new(0, EDGE_THICK, 1, -CORNER_SZ * 2), UDim2.new(1, 0, 0.5, 0), Vector2.new(1, 0.5), 1, 0, false)
+	CreateResizeHandle("ResizeTop", UDim2.new(1, -CORNER_SZ * 2, 0, EDGE_THICK), UDim2.new(0.5, 0, 0, 0), Vector2.new(0.5, 0), 0, -1, false)
+	CreateResizeHandle("ResizeBottom", UDim2.new(1, -CORNER_SZ * 2, 0, EDGE_THICK), UDim2.new(0.5, 0, 1, 0), Vector2.new(0.5, 1), 0, 1, false)
+	CreateResizeHandle("ResizeTL", UDim2.new(0, CORNER_SZ, 0, CORNER_SZ), UDim2.new(0, 0, 0, 0), Vector2.new(0, 0), -1, -1, true)
+	CreateResizeHandle("ResizeTR", UDim2.new(0, CORNER_SZ, 0, CORNER_SZ), UDim2.new(1, 0, 0, 0), Vector2.new(1, 0), 1, -1, true)
+	CreateResizeHandle("ResizeBL", UDim2.new(0, CORNER_SZ, 0, CORNER_SZ), UDim2.new(0, 0, 1, 0), Vector2.new(0, 1), -1, 1, true)
+	CreateResizeHandle("ResizeBR", UDim2.new(0, CORNER_SZ, 0, CORNER_SZ), UDim2.new(1, 0, 1, 0), Vector2.new(1, 1), 1, 1, true)
 
 	local TB = Create("Frame", {
 		Parent = MF,
@@ -737,11 +923,11 @@ function ChristmasUI:CreateWindow(cfg)
 		Parent = SG,
 		Name = "Reopen",
 		Position = UDim2.new(0.05, 0, 0.75, 0),
-		Size = UDim2.new(0, 46, 0, 46),
+		Size = IconSize,
 		BackgroundColor3 = T.Topbar,
 		BackgroundTransparency = 0.14,
-		Image = MinimizeIcon,
-		ScaleType = Enum.ScaleType.Fit,
+		Image = FallbackIcon,
+		ScaleType = IconScaleType,
 		Visible = false,
 		AutoButtonColor = false,
 		ClipsDescendants = true,
@@ -750,6 +936,7 @@ function ChristmasUI:CreateWindow(cfg)
 	Create("UICorner", { CornerRadius = UDim.new(0, 10), Parent = Reopen })
 	local reopenStroke = Create("UIStroke", { Color = T.Border, Thickness = 1.6, Transparency = 0.15, Parent = Reopen })
 	RegisterFrostStroke(reopenStroke, 1.6, 0.15)
+	ApplyRemoteImage(Reopen, MinimizeUrl, FallbackIcon)
 	MakeDraggable(Reopen, Reopen)
 	MakeDraggable(TB, MF)
 
@@ -804,9 +991,10 @@ function ChristmasUI:CreateWindow(cfg)
 		end
 		MF.Visible = true
 		Reopen.Visible = false
+		ResizeLayer.Visible = true
 		MF.Size = UDim2.new(0, 0, 0, 0)
 		TweenService:Create(MF, TweenInfo.new(0.36, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Size = MS
+			Size = UDim2.new(0, currentW, 0, currentH)
 		}):Play()
 		if jumpToIdx then
 			task.delay(0.08, function()
@@ -822,6 +1010,7 @@ function ChristmasUI:CreateWindow(cfg)
 		if HidePicker then
 			HidePicker(true, false)
 		end
+		ResizeLayer.Visible = false
 		local tw = TweenService:Create(MF, TweenInfo.new(0.26, Enum.EasingStyle.Back, Enum.EasingDirection.In), {
 			Size = UDim2.new(0, 0, 0, 0)
 		})
@@ -954,6 +1143,121 @@ function ChristmasUI:CreateWindow(cfg)
 			Create("UICorner", { CornerRadius = UDim.new(0, 8), Parent = f })
 			Create("UIStroke", { Color = T.BorderDim, Thickness = 1, Transparency = 0.45, Parent = f })
 			return f
+		end
+
+		function El:CreateProfile(o)
+			o = o or {}
+			local targetPlayer = o.Player or LocalPlayer
+			local displayName = o.Name or (targetPlayer and targetPlayer.DisplayName) or "Player"
+			local userName = o.Username or (targetPlayer and ("@" .. targetPlayer.Name)) or "@Player"
+			local userId = o.UserId or (targetPlayer and targetPlayer.UserId)
+
+			local f = BaseEl(54)
+
+			local avatar = Create("Frame", {
+				Parent = f,
+				AnchorPoint = Vector2.new(0, 0.5),
+				Position = UDim2.new(0, 10, 0.5, 0),
+				Size = UDim2.new(0, 38, 0, 38),
+				BackgroundColor3 = T.Topbar,
+				BackgroundTransparency = 0.1,
+				ClipsDescendants = true,
+				ZIndex = 6,
+			})
+			Create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = avatar })
+			Create("UIStroke", { Color = T.Accent, Thickness = 1.3, Transparency = 0.25, Parent = avatar })
+
+			local letterLbl = Create("TextLabel", {
+				Parent = avatar,
+				Size = UDim2.new(1, 0, 1, 0),
+				BackgroundTransparency = 1,
+				Font = Enum.Font.GothamBold,
+				Text = string.upper(string.sub(displayName, 1, 1)),
+				TextColor3 = T.White,
+				TextSize = 15,
+				ZIndex = 6,
+			})
+
+			local avatarImg = Create("ImageLabel", {
+				Parent = avatar,
+				Size = UDim2.new(1, 0, 1, 0),
+				BackgroundTransparency = 1,
+				Image = "",
+				ZIndex = 7,
+			})
+			Create("UICorner", { CornerRadius = UDim.new(1, 0), Parent = avatarImg })
+
+			local nameLbl = Create("TextLabel", {
+				Parent = f,
+				BackgroundTransparency = 1,
+				Position = UDim2.new(0, 56, 0, 9),
+				Size = UDim2.new(1, -68, 0, 18),
+				Font = Enum.Font.GothamBold,
+				Text = displayName,
+				TextColor3 = T.White,
+				TextSize = 13,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				ZIndex = 6,
+			})
+
+			local subLbl = Create("TextLabel", {
+				Parent = f,
+				BackgroundTransparency = 1,
+				Position = UDim2.new(0, 56, 0, 28),
+				Size = UDim2.new(1, -68, 0, 15),
+				Font = Enum.Font.Gotham,
+				Text = userName .. (userId and ("  •  ID: " .. tostring(userId)) or ""),
+				TextColor3 = T.AccentDim,
+				TextSize = 11,
+				TextXAlignment = Enum.TextXAlignment.Left,
+				TextTruncate = Enum.TextTruncate.AtEnd,
+				ZIndex = 6,
+			})
+
+			local function loadThumb(uid)
+				local numId = tonumber(uid)
+				if not numId then
+					avatarImg.Image = ""
+					return
+				end
+				task.spawn(function()
+					local ok, content, isReady = pcall(function()
+						return Players:GetUserThumbnailAsync(
+							numId,
+							Enum.ThumbnailType.HeadShot,
+							Enum.ThumbnailSize.Size100x100
+						)
+					end)
+					if avatarImg and avatarImg.Parent then
+						avatarImg.Image = (ok and isReady and content) and content or ""
+					end
+				end)
+			end
+
+			loadThumb(userId)
+
+			return {
+				Set = function(_, newOpts)
+					newOpts = newOpts or {}
+					if newOpts.Name and nameLbl and nameLbl.Parent then
+						nameLbl.Text = tostring(newOpts.Name)
+						if letterLbl and letterLbl.Parent then
+							letterLbl.Text = string.upper(string.sub(tostring(newOpts.Name), 1, 1))
+						end
+					end
+					if (newOpts.Username or newOpts.UserId) and subLbl and subLbl.Parent then
+						local uName = newOpts.Username or userName
+						local uId = newOpts.UserId or userId
+						userName = uName
+						userId = uId
+						subLbl.Text = tostring(uName) .. (uId and ("  •  ID: " .. tostring(uId)) or "")
+						if newOpts.UserId then
+							loadThumb(newOpts.UserId)
+						end
+					end
+				end
+			}
 		end
 
 		function El:CreateStat(o)
@@ -1309,9 +1613,10 @@ function ChristmasUI:CreateWindow(cfg)
 	task.defer(function()
 		MF.Visible = true
 		Reopen.Visible = false
+		ResizeLayer.Visible = true
 		MF.Size = UDim2.new(0, 0, 0, 0)
 		TweenService:Create(MF, TweenInfo.new(0.36, Enum.EasingStyle.Back, Enum.EasingDirection.Out), {
-			Size = MS
+			Size = UDim2.new(0, currentW, 0, currentH)
 		}):Play()
 	end)
 
